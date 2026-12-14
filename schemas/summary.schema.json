@@ -1,0 +1,185 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "PR summary",
+	"description": "The story of one PR at one head commit. The text points at code with refs; the viewer cuts that code out of the diff. Never copy code into the text.",
+	"type": "object",
+	"required": [
+		"pr",
+		"headSha",
+		"tldr",
+		"sections",
+		"decisions"
+	],
+	"additionalProperties": false,
+	"properties": {
+		"pr": {
+			"type": "integer",
+			"minimum": 1
+		},
+		"headSha": {
+			"type": "string",
+			"pattern": "^[0-9a-f]{40}$"
+		},
+		"tldr": {
+			"type": "object",
+			"required": [
+				"now"
+			],
+			"additionalProperties": false,
+			"properties": {
+				"before": {
+					"description": "How the app behaved before the PR. Leave out for a PR that adds something new.",
+					"type": "string",
+					"maxLength": 300
+				},
+				"now": {
+					"description": "What the PR changes, and why.",
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 400
+				}
+			}
+		},
+		"sections": {
+			"description": "One section per part of the system that the PR changes, in layer order (see the layer enum). More than one section per layer is fine.",
+			"type": "array",
+			"minItems": 1,
+			"items": {
+				"$ref": "#/$defs/section"
+			}
+		},
+		"decisions": {
+			"description": "Choices that shape the PR and that a reviewer could want done differently. Empty when there are none.",
+			"type": "array",
+			"items": {
+				"$ref": "#/$defs/decision"
+			}
+		},
+		"writtenFor": {
+			"description": "Set by remap.mjs after new commits: the head commit the summary was written for. Do not write it yourself.",
+			"type": "string",
+			"pattern": "^[0-9a-f]{40}$"
+		}
+	},
+	"$defs": {
+		"section": {
+			"type": "object",
+			"required": [
+				"layer",
+				"title",
+				"text",
+				"refs"
+			],
+			"additionalProperties": false,
+			"properties": {
+				"layer": {
+					"description": "Sections must follow this order.",
+					"enum": [
+						"domain",
+						"networking",
+						"data",
+						"shared-logic",
+						"design-system",
+						"presentation",
+						"app",
+						"tests",
+						"config",
+						"other"
+					]
+				},
+				"title": {
+					"description": "The system part, in plain words, not a file name.",
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 80
+				},
+				"text": {
+					"description": "What changes in this part and why (Markdown, inline only).",
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 700
+				},
+				"refs": {
+					"description": "The code to show under the text, in reading order. Each range must overlap a diff hunk of that file.",
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ref"
+					}
+				}
+			}
+		},
+		"ref": {
+			"type": "object",
+			"required": [
+				"path",
+				"start",
+				"end"
+			],
+			"additionalProperties": false,
+			"properties": {
+				"path": {
+					"type": "string",
+					"minLength": 1
+				},
+				"side": {
+					"description": "Default new.",
+					"enum": [
+						"new",
+						"old"
+					]
+				},
+				"start": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"end": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"note": {
+					"description": "Optional one-line caption above the code.",
+					"type": "string",
+					"maxLength": 160
+				}
+			},
+			"description": "A range of file lines (head for new, merge base for old), as the @@ hunk headers count them, never positions in full.diff."
+		},
+		"decision": {
+			"type": "object",
+			"required": [
+				"title",
+				"why"
+			],
+			"additionalProperties": false,
+			"properties": {
+				"title": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 120
+				},
+				"why": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 500
+				},
+				"tradeoff": {
+					"type": "string",
+					"maxLength": 400
+				},
+				"source": {
+					"description": "description: the PR description states it. inferred: you read it from the code.",
+					"enum": [
+						"description",
+						"inferred"
+					]
+				},
+				"refs": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ref"
+					}
+				}
+			}
+		}
+	}
+}

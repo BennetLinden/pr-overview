@@ -1,0 +1,85 @@
+# pr-overview
+
+An agent skill for reviewing someone else's GitHub pull request. It runs in Claude Code and in Codex.
+
+The agent reviews the PR and writes its findings as data. A local page then shows each finding on its code line. On the page you:
+
+- raise or drop each finding, and edit its comment,
+- add your own comments and questions,
+- get answers to questions from a read-only agent session,
+- post everything as one GitHub review.
+
+Claude and Codex both review the PR. The page shows which agent found what. When the lead agent disagrees with a finding of the other agent, the page marks it as disputed and shows the reason.
+
+This is a personal tool. Use it if it helps you. I give no support and make no promise about changes.
+
+## Requirements
+
+- macOS (the scripts use `open` to show the page outside T3 Code)
+- Node.js 22 or newer
+- `git`, `jq`, and the GitHub CLI (`gh`), signed in
+- The Claude Code CLI (`claude`), the Codex CLI (`codex`), or both. With only one CLI, the review runs without a second reviewer.
+
+## Install
+
+```sh
+git clone https://github.com/BennetLinden/pr-overview ~/.agents/skills/pr-overview
+
+# Claude Code reads skills from ~/.claude/skills
+ln -s ~/.agents/skills/pr-overview ~/.claude/skills/pr-overview
+```
+
+Codex reads `~/.agents/skills` directly.
+
+## Use
+
+Start it from a checkout of the PR's repo:
+
+| Claude Code | Codex | What it does |
+| --- | --- | --- |
+| `/pr-overview 123` | `$pr-overview 123` | Review PR 123 and open its page |
+| `/pr-overview 123 solo` | `$pr-overview 123 solo` | The same, without the second reviewer |
+| `/pr-overview go over my review for #123` | `$pr-overview go over my review for #123` | Discuss your decisions in the chat |
+| `/pr-overview post my review for #123` | `$pr-overview post my review for #123` | Post the review to GitHub |
+
+A PR URL works in place of a number.
+
+In T3 Code, the page opens in the thread's browser panel. In other apps, it opens in your browser.
+
+## How it works
+
+1. `scripts/gather.sh` reads the PR, its diff, its threads and its conversation with `gh` and `git`.
+2. The agent writes `findings.json` and `summary.json`. `schemas/` holds the format of both files. `scripts/check.mjs` validates them.
+3. The other agent reviews the PR in the background (`scripts/second-review.mjs`). The lead agent then merges both reviews.
+4. `scripts/server.mjs` serves the page on `127.0.0.1:3741`. Your decisions are saved in `~/.cache/pr-overview/<owner>/<repo>/pr-<number>/review.json`.
+5. The agent watches the PR. After new commits or comments, it updates the page.
+6. The agent posts the review only after you confirm the exact text in the chat.
+
+The review rules for the agent are in `SKILL.md`. When the reviewed repo has its own code-review skill (`.agents/skills/code-review` or `.claude/skills/code-review`), the agent follows it. Thus the repo's own rules apply, and this skill stays general.
+
+## Safety
+
+- The server accepts requests only from `localhost`.
+- The sessions that answer questions and run the second review can only read files. They have no MCP servers, no plugins and no network access (Codex), or only the Read, Grep and Glob tools (Claude).
+- Nothing goes to GitHub until you say yes in the chat.
+
+## Settings
+
+| Environment variable | Default | Effect |
+| --- | --- | --- |
+| `PR_OVERVIEW_PORT` | `3741` | Port of the local server |
+| `PR_OVERVIEW_HOME` | `~/.cache/pr-overview` | Folder for all PR data |
+| `PR_OVERVIEW_IDLE_MINUTES` | `30` | The server stops after this time without an open page or a waiting session |
+| `PR_OVERVIEW_ANSWER_MODEL` | `sonnet` | Claude model that answers questions |
+| `PR_OVERVIEW_CODEX_MODEL` | Codex's configured model | Codex model for answers and for the second review |
+| `PR_OVERVIEW_CODEX_EFFORT` | `medium` | Codex effort for answers |
+| `PR_OVERVIEW_REVIEW_CLAUDE_MODEL` | `opus` | Claude model for the second review |
+| `PR_OVERVIEW_REVIEW_EFFORT` | `high` | Effort for the second review |
+
+## Credits
+
+The Codex client and the foreground wait loop follow [mex](https://github.com/evilmartians/martian-explainer) by Evil Martians (MIT). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

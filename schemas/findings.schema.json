@@ -1,0 +1,155 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "PR review findings",
+	"description": "The review of one PR at one head commit. Each finding becomes one comment that the reviewer can raise or drop on the overview page.",
+	"type": "object",
+	"required": [
+		"pr",
+		"headSha",
+		"findings"
+	],
+	"additionalProperties": false,
+	"properties": {
+		"pr": {
+			"type": "integer",
+			"minimum": 1
+		},
+		"headSha": {
+			"description": "The head commit that the review read. Must match headRefOid in pr.json.",
+			"type": "string",
+			"pattern": "^[0-9a-f]{40}$"
+		},
+		"reviewers": {
+			"description": "Only in a dual review: the agents whose reviews this file merges, the lead (the session that wrote it) first. Each finding then needs foundBy.",
+			"type": "array",
+			"minItems": 1,
+			"items": {
+				"enum": [
+					"claude",
+					"codex"
+				]
+			}
+		},
+		"findings": {
+			"type": "array",
+			"items": {
+				"$ref": "#/$defs/finding"
+			}
+		}
+	},
+	"$defs": {
+		"finding": {
+			"type": "object",
+			"required": [
+				"severity",
+				"category",
+				"path",
+				"side",
+				"line",
+				"title",
+				"body",
+				"comment"
+			],
+			"additionalProperties": false,
+			"properties": {
+				"id": {
+					"description": "Added by check.mjs: a hash of path and title, so decisions on the page survive a re-run. Do not write it yourself.",
+					"type": "string",
+					"pattern": "^f-[0-9a-f]{8}$"
+				},
+				"severity": {
+					"enum": [
+						"blocker",
+						"warning",
+						"suggestion",
+						"praise"
+					]
+				},
+				"category": {
+					"enum": [
+						"architecture",
+						"concurrency",
+						"memory",
+						"error-handling",
+						"swiftui",
+						"testing",
+						"experiment",
+						"localization",
+						"dynamic-type",
+						"style",
+						"hygiene",
+						"other"
+					]
+				},
+				"path": {
+					"description": "Repo path as in the diff (the new path for a renamed file).",
+					"type": "string",
+					"minLength": 1
+				},
+				"side": {
+					"description": "new: a line of the head commit (added or unchanged). old: a removed line, numbered at the merge base.",
+					"enum": [
+						"new",
+						"old"
+					]
+				},
+				"line": {
+					"description": "The line that the comment sits on (the last line of a range): a file line as the @@ hunk headers count it (head for new, merge base for old), never a position in full.diff. It must be inside a diff hunk on that side. null: a file-level comment, for a point about code outside the diff.",
+					"type": [
+						"integer",
+						"null"
+					],
+					"minimum": 1
+				},
+				"startLine": {
+					"description": "Optional first line of a range. Same side and same hunk as line, and smaller than line.",
+					"type": "integer",
+					"minimum": 1
+				},
+				"title": {
+					"description": "One line, shown on the page only.",
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 100
+				},
+				"body": {
+					"description": "For the reviewer only (Markdown): what is wrong and why it matters. Not posted.",
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 1200
+				},
+				"comment": {
+					"description": "The draft comment that is posted under the reviewer's name if they raise it (GitHub Markdown). The reviewer can edit it on the page.",
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 1500
+				},
+				"suggestion": {
+					"description": "Optional replacement code for lines startLine..line (or line) on the new side. Posted as a GitHub suggestion block that the author applies with one click. Only when side is new and line is not null. Use the file's real indentation.",
+					"type": "string"
+				},
+				"foundBy": {
+					"description": "Only in a dual review: the reviewers that found this issue, in the order of reviewers.",
+					"type": "array",
+					"minItems": 1,
+					"items": {
+						"enum": [
+							"claude",
+							"codex"
+						]
+					}
+				},
+				"dispute": {
+					"description": "Only on a finding that the lead did not find: why the lead, after checking the code, thinks it is wrong, in one or two sentences with the evidence. The reviewer decides.",
+					"type": "string",
+					"minLength": 1
+				},
+				"outdated": {
+					"description": "Set by remap.mjs when a later commit changed this code or moved it out of the diff: the reason. The line numbers are then those of the commit the review read. Do not write it yourself.",
+					"type": "string",
+					"maxLength": 200
+				}
+			}
+		}
+	}
+}
