@@ -3,6 +3,8 @@ name: pr-overview
 description: Review someone else's GitHub PR and build an overview page where the review findings sit on their code lines, so the reviewer can raise or drop each one, edit its comment, add their own comments and questions, go over it all with the agent, and post one GitHub review. Claude and Codex both review the PR, and the page shows who found what. Use when invoked as /pr-overview or $pr-overview, when asked to make a review overview of a PR, or when the user says "go over my review for #<number>". Works in Claude and Codex, in T3 Code, Claude Desktop, and the CLIs.
 argument-hint: "[go over | post] <PR number or URL>"
 disable-model-invocation: true
+metadata:
+  version: "0.1.0"
 ---
 
 # PR overview

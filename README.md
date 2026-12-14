@@ -88,6 +88,20 @@ The review rules for the agent are in `SKILL.md`. When the reviewed repo has its
 | `PR_OVERVIEW_REVIEW_CLAUDE_MODEL` | `opus` | Claude model for the second review |
 | `PR_OVERVIEW_REVIEW_EFFORT` | `high` | Effort for the second review |
 
+## Versions
+
+The latest commit on `main` is the latest version, and `npx skills update` installs it. Tags such as `v0.1.0` mark versions with notable changes. The `metadata` of `SKILL.md` shows the version you have.
+
+To stay on one version:
+
+```sh
+npx skills add BennetLinden/pr-overview@v0.1.0 -g -a claude-code -a codex
+```
+
+To move to a newer version, run the command again with the newer tag.
+
+Update between reviews, not during one. New versions keep earlier reviews readable: they only add fields to the files in `~/.cache/pr-overview`.
+
 ## Credits
 
 The Codex client and the foreground wait loop follow [mex](https://github.com/evilmartians/martian-explainer) by Evil Martians (MIT). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
