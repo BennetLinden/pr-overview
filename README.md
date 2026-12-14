@@ -22,6 +22,16 @@ This is a personal tool. Use it if it helps you. I give no support and make no p
 
 ## Install
 
+With the [`skills` CLI](https://github.com/vercel-labs/skills) (Node.js 22.20 or newer), for both agents in one step:
+
+```sh
+npx skills add BennetLinden/pr-overview -g -a claude-code -a codex
+```
+
+It puts the skill in `~/.agents/skills/pr-overview`, where Codex reads it. It links `~/.claude/skills/pr-overview` to that folder for Claude Code. Remove `-a claude-code` or `-a codex` when you use only one agent. To update, run `npx skills update`.
+
+Or with git:
+
 ```sh
 git clone https://github.com/BennetLinden/pr-overview ~/.agents/skills/pr-overview
 
@@ -29,7 +39,9 @@ git clone https://github.com/BennetLinden/pr-overview ~/.agents/skills/pr-overvi
 ln -s ~/.agents/skills/pr-overview ~/.claude/skills/pr-overview
 ```
 
-Codex reads `~/.agents/skills` directly.
+To update, run `git pull` in `~/.agents/skills/pr-overview`.
+
+The skill works from any folder, so a project install (`npx skills add` without `-g`) works too.
 
 ## Use
 

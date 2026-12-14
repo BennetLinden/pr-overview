@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 You write **data only**: `findings.json` and `summary.json`. Scripts do everything else: gathering, checking, showing the page and posting the review. Never write HTML for this skill. The two schemas in `schemas/` are the contract. Read them before you write either file.
 
-`<skill>` is the folder of this file, `$HOME/.agents/skills/pr-overview` (in Claude, `~/.claude/skills/pr-overview` links to it). Expand `$HOME` to an absolute path before you pass a path to a file tool. `<dir>` is the PR's folder, `~/.cache/pr-overview/<owner>/<repo>/pr-<number>/` (lowercase owner and repo): `server.mjs start <PR>` prints it, and `server.mjs dir <PR>` prints it without starting anything. Everything for the PR stays there across sessions. (Reviews from before this folder existed live in a session scratchpad, `<scratchpad>/pr-<number>`; the scripts work on either.)
+`<skill>` is the folder of this file, wherever it is installed. The app gives that path when it loads the skill: Claude Code calls it the base directory of the skill, and Codex lists the path of this `SKILL.md`. Usually it is `~/.agents/skills/pr-overview`, and `~/.claude/skills/pr-overview` links to it. Pass absolute paths to file tools: expand `~` first. `<dir>` is the PR's folder, `~/.cache/pr-overview/<owner>/<repo>/pr-<number>/` (lowercase owner and repo): `server.mjs start <PR>` prints it, and `server.mjs dir <PR>` prints it without starting anything. Everything for the PR stays there across sessions. (Reviews from before this folder existed live in a session scratchpad, `<scratchpad>/pr-<number>`; the scripts work on either.)
 
 There are two ways to show the page:
 
