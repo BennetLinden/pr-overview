@@ -28,12 +28,15 @@
 //                                  "prepare-post" | "second-review" | "github" | "timeout" | "server-stopped" |
 //                                  "error", ...}.
 //                                  No time limit unless --timeout. GitHub is checked every 2 minutes, also
-//                                  across a loop of short waits.
+//                                  across a loop of short waits. When the PR is merged or closed, the wait
+//                                  removes its code copy (head-<sha>).
 //   node server.mjs status         print whether the server runs, and its PRs
 //   node server.mjs stop
 //   node server.mjs run            run in the foreground (start uses this)
+// The server removes the code copy of a PR folder in which no file changed for PR_OVERVIEW_KEEP_HEAD_DAYS, when
+// it starts and then every hour. The rest of the folder stays: it is small, and it is the review's history.
 // Environment: PR_OVERVIEW_PORT (default 3741), PR_OVERVIEW_HOME (default ~/.cache/pr-overview),
-// PR_OVERVIEW_IDLE_MINUTES (default 30, for tests).
+// PR_OVERVIEW_IDLE_MINUTES (default 30, for tests), PR_OVERVIEW_KEEP_HEAD_DAYS (default 3).
 
 import { execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -55,6 +58,8 @@ const PORT = Number(process.env.PR_OVERVIEW_PORT ?? 3741)
 const INFO = join(HOME, "server.json")
 const LOG = join(HOME, "server.log")
 const IDLE_MS = Number(process.env.PR_OVERVIEW_IDLE_MINUTES ?? 30) * 60 * 1000
+const KEEP_HEAD_DAYS = Number(process.env.PR_OVERVIEW_KEEP_HEAD_DAYS || 3)
+const KEEP_HEAD_MS = (Number.isFinite(KEEP_HEAD_DAYS) && KEEP_HEAD_DAYS >= 0 ? KEEP_HEAD_DAYS : 3) * 24 * 60 * 60 * 1000
 const origin = `http://localhost:${PORT}`
 // A running server with other code is replaced on start, so a changed skill takes effect.
 const codeVersion = createHash("sha1")
@@ -211,6 +216,14 @@ const mtime = (path) => {
 	}
 }
 
+// The code copies that lib/answer.mjs headTree makes, about 60 MB each. headTree makes a new one when it needs it.
+const HEAD_COPY = /^head-[0-9a-f]{12}(\.partial)?$/
+function removeHeadCopies(dir) {
+	const copies = existsSync(dir) ? readdirSync(dir).filter((n) => HEAD_COPY.test(n)) : []
+	for (const name of copies) rmSync(join(dir, name), { recursive: true, force: true })
+	return copies.length
+}
+
 async function waitCommand(arg, args, agent) {
 	const pr = prFromArg(arg)
 	const dir = prDir(pr.owner, pr.repo, pr.number)
@@ -253,6 +266,7 @@ async function waitCommand(arg, args, agent) {
 		github.on("exit", (code) => {
 			github = null
 			const lines = out.trim().split("\n")
+			if (code === 0 && ["merged", "closed"].includes(lines.at(-1))) removeHeadCopies(dir)
 			if (code === 0) finish({ event: "github", pr: label, state: lines.at(-1), report: lines.slice(1, -1) })
 			else if (code === 1) finish({ event: "error", pr: label, message: err.trim() || "GitHub could not be reached." }, 1)
 		})
@@ -392,6 +406,26 @@ function safeReview(dir) {
 
 // Poll the folders that have an open page. Data waits until its files are quiet for a moment, so a gather
 // in progress (it writes several files) shows once, complete.
+// Every use of a code copy also writes a file next to it: a question and its answer go into review.json, and
+// the second review writes second-review.json. So a folder in which no file changed for KEEP_HEAD_MS does not
+// need its copy, also when the PR is still open.
+function pruneHeadCopies() {
+	const cutoff = Date.now() - KEEP_HEAD_MS
+	for (const { owner, repo, number, dir } of listPrs()) {
+		try {
+			const names = readdirSync(dir)
+			if (!names.some((n) => HEAD_COPY.test(n))) continue
+			if (watched.get(dir)?.clients.size || sessions.get(dir)?.waiters.size) continue
+			if (readSecondReview(dir)?.state === "running") continue
+			if (Math.max(mtime(dir), ...names.map((n) => mtime(join(dir, n)))) > cutoff) continue
+			removeHeadCopies(dir)
+			console.log(`${new Date().toISOString()} ${owner}/${repo}#${number}: removed the code copy (no change for ${KEEP_HEAD_MS / 86400000} days)`)
+		} catch (error) {
+			console.error(`${new Date().toISOString()} ${owner}/${repo}#${number}: could not remove the code copy: ${error.message}`)
+		}
+	}
+}
+
 function poll() {
 	for (const [dir, s] of sessions) {
 		const waiter = s.waiters.values().next().value
@@ -717,7 +751,9 @@ function runServer() {
 		mkdirSync(HOME, { recursive: true })
 		writeFileSync(INFO, JSON.stringify({ pid: process.pid, port: PORT, url: origin, startedAt, codeVersion }, null, "\t") + "\n")
 		console.log(`${startedAt} listening on ${origin} (pid ${process.pid}, code ${codeVersion})`)
+		pruneHeadCopies()
 	})
+	setInterval(pruneHeadCopies, 60 * 60 * 1000)
 	setInterval(poll, 700)
 	setInterval(() => {
 		if (openPages() === 0 && waitingLabels().length === 0 && Date.now() - lastActivity > IDLE_MS) shutdown(`${IDLE_MS / 60000} minutes without an open page or a waiting session`)

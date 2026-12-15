@@ -4,7 +4,7 @@ description: Review someone else's GitHub PR and build an overview page where th
 argument-hint: "[go over | post] <PR number or URL>"
 disable-model-invocation: true
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # PR overview
@@ -232,7 +232,7 @@ The summary tells the reviewer what the PR does before they read the diff. The p
 
 When the reviewer asks a question on the page (or a follow-up to an answer), the server answers it there with a headless, read-only session of the PR's agent (`--agent` of `server.mjs start`), so this session is not involved. When that agent's CLI is missing, the other agent answers, and the answer says which one.
 
-- It reads the PR's head as plain files: the server copies the head commit out of the checkout in `checkout.txt` with `git archive` (it only reads the repo, never checks anything out) into `<dir>/head-<12 characters of the sha>/`, without images, video, fonts and other media (about 60 MB for a large app). A newer head replaces the copy. Deleting `<dir>/head-*` is always safe.
+- It reads the PR's head as plain files: the server copies the head commit out of the checkout in `checkout.txt` with `git archive` (it only reads the repo, never checks anything out) into `<dir>/head-<12 characters of the sha>/`, without images, video, fonts and other media (about 60 MB for a large app). A newer head replaces the copy. The server removes the copy when no file in `<dir>` changed for 3 days (`PR_OVERVIEW_KEEP_HEAD_DAYS`), and `server.mjs wait` removes it when the PR is merged or closed. Deleting `<dir>/head-*` is always safe.
 - Claude: `claude -p --restricted`, with only Read, Grep and Glob, no MCP servers, no settings files, no skills and no saved session, so it can read the head copy and `<dir>` and nothing else, and change nothing. It uses Sonnet (`PR_OVERVIEW_ANSWER_MODEL` changes it), takes 5–30 seconds, and costs a few cents per answer.
 - Codex: one ephemeral thread on `codex app-server`, in the read-only sandbox, with no approvals, no MCP servers, no plugins, no subagents and no web search. It can read any file but change nothing and reach no network. It uses Codex's configured model at medium effort (`PR_OVERVIEW_CODEX_MODEL` and `PR_OVERVIEW_CODEX_EFFORT` change them), and takes 5–30 seconds.
 - The answer streams into the question's card and is saved in `review.json` with `answeredIn: "page"` and `answeredBy`. The card offers **Ask a follow-up**, and, when the answer proposes comment text in a quote block, **Use as my comment** (the finding's draft, which also raises it, or the reviewer's own comment) or **Add as my comment** (a new comment on the question's lines).

@@ -63,7 +63,7 @@ In T3 Code, the page opens in the thread's browser panel. In other apps, it open
 1. `scripts/gather.sh` reads the PR, its diff, its threads and its conversation with `gh` and `git`.
 2. The agent writes `findings.json` and `summary.json`. `schemas/` holds the format of both files. `scripts/check.mjs` validates them.
 3. The other agent reviews the PR in the background (`scripts/second-review.mjs`). The lead agent then merges both reviews.
-4. `scripts/server.mjs` serves the page on `127.0.0.1:3741`. Your decisions are saved in `~/.cache/pr-overview/<owner>/<repo>/pr-<number>/review.json`.
+4. `scripts/server.mjs` serves the page on `127.0.0.1:3741`. Your decisions are saved in `~/.cache/pr-overview/<owner>/<repo>/pr-<number>/review.json`. The agents read a copy of the PR's code in the same folder. The server removes that copy 3 days after the last change, or when the PR is merged or closed.
 5. The agent watches the PR. After new commits or comments, it updates the page.
 6. The agent posts the review only after you confirm the exact text in the chat.
 
@@ -82,6 +82,7 @@ The review rules for the agent are in `SKILL.md`. When the reviewed repo has its
 | `PR_OVERVIEW_PORT` | `3741` | Port of the local server |
 | `PR_OVERVIEW_HOME` | `~/.cache/pr-overview` | Folder for all PR data |
 | `PR_OVERVIEW_IDLE_MINUTES` | `30` | The server stops after this time without an open page or a waiting session |
+| `PR_OVERVIEW_KEEP_HEAD_DAYS` | `3` | The server removes a PR's code copy (about 60 MB) when no file of the PR changed for this time. The rest of the review stays. |
 | `PR_OVERVIEW_ANSWER_MODEL` | `sonnet` | Claude model that answers questions |
 | `PR_OVERVIEW_CODEX_MODEL` | Codex's configured model | Codex model for answers and for the second review |
 | `PR_OVERVIEW_CODEX_EFFORT` | `medium` | Codex effort for answers |
@@ -95,7 +96,7 @@ The latest commit on `main` is the latest version, and `npx skills update` insta
 To stay on one version:
 
 ```sh
-npx skills add BennetLinden/pr-overview@v0.1.0 -g -a claude-code -a codex
+npx skills add BennetLinden/pr-overview@v0.2.0 -g -a claude-code -a codex
 ```
 
 To move to a newer version, run the command again with the newer tag.
