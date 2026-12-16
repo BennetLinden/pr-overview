@@ -4,7 +4,7 @@ description: Review someone else's GitHub PR and build an overview page where th
 argument-hint: "[go over | post] <PR number or URL>"
 disable-model-invocation: true
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # PR overview
@@ -45,7 +45,7 @@ The words after the command are: $ARGUMENTS
 
 - **Which PR:** a number (`123` or `#123`) means a PR of the repo in the working directory. A GitHub PR URL names the repo and the number itself: take them from `github.com/<owner>/<repo>/pull/<number>`, and ignore anything after it (`/files`, `/commits`, `#discussion_r…`). Pass the number or the URL to `gather.sh` as it is.
 - **What to do:** only a PR → the [Steps](#steps) below (review the PR and show its page). "go over" (for example `go over my review for #123`, or `go over <URL>`) → [Go over the review](#go-over-the-review-go-over-my-review-for-number). "post" → [Post the review](#post-the-review-post-my-review-for-number). A PR that was already reviewed (`<dir>/checked.json` exists, or `pages.mjs get` finds a page) and no "go over" or "post": ask whether to review it again, or to refresh its page and watch the PR. To refresh on the local server: start the server, open the page, gather, and start the wait. To refresh an artifact: gather, build, `Artifact` `read` the saved URL, publish to it with `url`, and start the watcher.
-- **Session name:** whichever command started the skill (review, "go over" or "post"), name this session after the PR once you know its title (`title` in `pr.json` after `gather.sh`), with **Name session** (see [Your app](#your-app)). Use the PR title exactly as GitHub shows it, which carries the ticket, for example `Feature / ABC-123 / Add offline mode`. Do it once per session. When the app asks the user to approve the new name, because they named the session themselves, go on without waiting.
+- **Session name:** whichever command started the skill (review, "go over" or "post"), name this session after the PR once you know its title (`title` in `pr.json` after `gather.sh`), with **Name session** (see [Your app](#your-app)). The name is `Review PR #<number> <title>`, with the PR title exactly as GitHub shows it, which carries the ticket, for example `Review PR #1234 Feature / ABC-123 / Add offline mode`. Do it once per session. When the app asks the user to approve the new name, because they named the session themselves, go on without waiting.
 - **Solo:** the word `solo` in the arguments (for example `/pr-overview 123 solo`) skips the second review: see [Dual review](#dual-review).
 - **Which checkout:** the scripts read the PR's repo locally. When the working directory is not a checkout of the PR's repo, `gather.sh` stops and says so. Then ask the user for the folder of that repo, and run the scripts from there.
 
@@ -241,6 +241,6 @@ When the reviewer asks a question on the page (or a follow-up to an answer), the
 
 ## The server
 
-- `node <skill>/scripts/server.mjs status` shows whether it runs and lists the PRs in `~/.cache/pr-overview/`; `http://localhost:3741/` lists them too. `… stop` stops it.
+- `node <skill>/scripts/server.mjs status` shows whether it runs and lists the PRs in `~/.cache/pr-overview/`; `http://localhost:3741/` lists them too, with the PRs in review first and the merged and closed PRs under Done (it asks GitHub for their state). `… stop` stops it.
 - It stops by itself after 30 minutes without an open page or a waiting session. A waiting session that finds it stopped or replaced starts it again and keeps waiting; `server.mjs stop` ends the wait with `server-stopped`. A page that is open while it is down says so, keeps the reviewer's changes, and saves them when the server is back: start it again with `server.mjs start`.
 - It listens only on this Mac (127.0.0.1) and refuses changes from other sites. Its log is `~/.cache/pr-overview/server.log`.

@@ -38,13 +38,14 @@
 // Environment: PR_OVERVIEW_PORT (default 3741), PR_OVERVIEW_HOME (default ~/.cache/pr-overview),
 // PR_OVERVIEW_IDLE_MINUTES (default 30, for tests), PR_OVERVIEW_KEEP_HEAD_DAYS (default 3).
 
-import { execFileSync, spawn } from "node:child_process"
+import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
 import { AGENTS, parseAgent, readAgent, writeAgent } from "./lib/agent.mjs"
 import { answererStatus, createAnswerer } from "./lib/answer.mjs"
 import { gatheredFiles, isGathered, optionalJson, readJson, serverData } from "./lib/data.mjs"
@@ -500,18 +501,80 @@ function readBody(request, limit = 512 * 1024) {
 	})
 }
 
-function homePage() {
+// The state of each PR on GitHub, for the home page. pr.json has the state of the last gather, which gets old
+// once no session watches the PR. Merged and closed are final, so the server asks again only for open PRs.
+const githubStates = new Map() // "owner/repo#number" -> {state, mergedAt, closedAt, checkedAt}
+const STATE_TTL_MS = 2 * 60 * 1000
+const execFileAsync = promisify(execFile)
+const prKey = (pr) => `${pr.owner}/${pr.repo}#${pr.number}`
+const isDone = (state) => state === "MERGED" || state === "CLOSED"
+
+/** Asks GitHub for the state of the PRs, with one GraphQL query per repo. Rejects when a query fails. */
+async function refreshStates(prs) {
+	const byRepo = new Map()
+	for (const pr of prs) {
+		const known = githubStates.get(prKey(pr))
+		if (isDone(known?.state) || Date.now() - (known?.checkedAt ?? 0) < STATE_TTL_MS) continue
+		const repo = `${pr.owner}/${pr.repo}`
+		byRepo.set(repo, [...(byRepo.get(repo) ?? []), pr])
+	}
+	await Promise.all(
+		[...byRepo].map(async ([repo, list]) => {
+			const [owner, repoName] = repo.split("/")
+			const fields = list.map((pr) => `p${pr.number}: pullRequest(number: ${pr.number}) { state mergedAt closedAt }`).join(" ")
+			const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`
+			let stdout
+			try {
+				;({ stdout } = await execFileAsync("gh", ["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${repoName}`], { timeout: 8000 }))
+			} catch (error) {
+				// When GitHub cannot read one PR (for example a deleted one), gh fails but prints the data of the others.
+				if (!error.stdout) throw error
+				stdout = error.stdout
+			}
+			const found = JSON.parse(stdout).data?.repository ?? {}
+			for (const pr of list) {
+				const live = found[`p${pr.number}`]
+				if (live?.state) githubStates.set(prKey(pr), { ...live, checkedAt: Date.now() })
+			}
+		}),
+	)
+}
+
+async function homePage() {
 	const prs = listPrs()
-	const items = prs.map((pr) => {
+	// A slow GitHub must not hold the page: after 3 seconds it shows the states it has. The query goes on, and
+	// the next load uses its result.
+	let stale = false
+	await Promise.race([refreshStates(prs), new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3000).unref())]).catch(() => (stale = true))
+
+	const day = (time) => new Date(time).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(new Date(time).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })
+	const withState = prs.map((pr) => {
+		const live = githubStates.get(prKey(pr))
+		const state = live?.state ?? pr.state
+		return { ...pr, state, doneAt: Date.parse(live?.mergedAt ?? live?.closedAt ?? "") || null }
+	})
+	const item = (pr) => {
 		const review = safeReview(pr.dir) ?? { decisions: {}, comments: {}, questions: {}, review: {} }
 		const openQuestions = Object.values(review.questions).filter((q) => q?.status === "open").length
 		const posted = review.review.state?.postedAt ? "posted" : ""
 		const connected = sessionState(pr.dir).connected ? `${AGENTS[readAgent(pr.dir)].name} connected` : ""
-		const bits = [pr.state && pr.state !== "OPEN" ? pr.state.toLowerCase() : "", openQuestions ? `${openQuestions} open question(s)` : "", posted, connected].filter(Boolean).join(" · ")
-		return `<li><a href="${escapeHtml(pr.url)}">${escapeHtml(`${pr.owner}/${pr.repo}#${pr.number}`)}</a> ${escapeHtml(pr.title ?? "(gathering)")}${bits ? ` <small>${escapeHtml(bits)}</small>` : ""}</li>`
-	})
+		const state = isDone(pr.state) ? [pr.state.toLowerCase(), pr.doneAt ? day(pr.doneAt) : ""].filter(Boolean).join(" ") : ""
+		const bits = [state, openQuestions ? `${openQuestions} open question(s)` : "", posted, connected].filter(Boolean).join(" · ")
+		return `<li><a href="${escapeHtml(pr.url)}">${escapeHtml(prKey(pr))}</a> ${escapeHtml(pr.title ?? "(gathering)")}${bits ? ` <small>${escapeHtml(bits)}</small>` : ""}</li>`
+	}
+	const open = withState.filter((pr) => !isDone(pr.state))
+	const done = withState.filter((pr) => isDone(pr.state)).sort((a, b) => (b.doneAt ?? b.updated) - (a.doneAt ?? a.updated))
+
+	const sections = prs.length
+		? [
+				stale ? "<p><small>GitHub could not be reached in time, so a PR can show an old state.</small></p>" : "",
+				'<h2 style="font-size: 16px">In review</h2>',
+				open.length ? `<ul>${open.map(item).join("")}</ul>` : "<p>No open PRs.</p>",
+				done.length ? `<details><summary style="cursor: pointer; font-weight: 600">Done (${done.length})</summary><ul>${done.map(item).join("")}</ul></details>` : "",
+			].join("")
+		: "<p>No PRs under review. Run /pr-overview in Claude Code, or $pr-overview in Codex.</p>"
 	return pageDocument(
-		`<main style="font: 15px/1.5 system-ui, sans-serif; max-width: 72ch; margin: 32px auto; padding: 0 16px"><h1 style="font-size: 20px">PR reviews</h1>${items.length ? `<ul>${items.join("")}</ul>` : "<p>No PRs under review. Run /pr-overview in Claude Code, or $pr-overview in Codex.</p>"}</main>`,
+		`<main style="font: 15px/1.5 system-ui, sans-serif; max-width: 72ch; margin: 32px auto; padding: 0 16px"><h1 style="font-size: 20px">PR reviews</h1>${sections}</main>`,
 		"<title>PR reviews</title><style>:root{color-scheme:light dark}</style>",
 	)
 }
@@ -538,7 +601,7 @@ async function handle(request, response) {
 		const restart = url.searchParams.get("reason") === "restart"
 		return shutdown(restart ? "replaced by a newer server" : "stopped by request", { restart })
 	}
-	if (url.pathname === "/" && request.method === "GET") return html(response, 200, homePage())
+	if (url.pathname === "/" && request.method === "GET") return html(response, 200, await homePage())
 	if (url.pathname === "/favicon.ico") return response.writeHead(204).end()
 
 	const match = /^\/([^/]+)\/([^/]+)\/(\d+)(\/.*)?$/.exec(url.pathname)
