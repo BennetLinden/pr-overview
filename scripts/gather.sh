@@ -34,15 +34,26 @@ if [[ "$(tr '[:upper:]' '[:lower:]' <<< "$repo")" != "$(tr '[:upper:]' '[:lower:
 	exit 2
 fi
 mkdir -p "$out"
-git rev-parse --show-toplevel > "$out/checkout.txt"
 
-gh pr view "$number" --repo "$repo" --json number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,additions,deletions,changedFiles,files \
-	> "$out/pr.json"
+# The review server reads these files while they change, so each one is written to a .tmp file and renamed.
+# A rename is atomic: the server sees the old file or the new one, never a half-written one. A command that
+# fails stops the script before the rename and keeps the old file.
+trap 'rm -f "$out"/*.tmp' EXIT
+save() {
+	local file="$out/$1"
+	shift
+	"$@" > "$file.tmp"
+	mv -f "$file.tmp" "$file"
+}
+
+save checkout.txt git rev-parse --show-toplevel
+
+save pr.json gh pr view "$number" --repo "$repo" --json number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,additions,deletions,changedFiles,files
 head=$(jq -r .headRefOid "$out/pr.json")
 base=$(jq -r .baseRefName "$out/pr.json")
-jq -r '.body // ""' "$out/pr.json" > "$out/description.md"
+save description.md jq -r '.body // ""' "$out/pr.json"
 
-gh pr diff "$number" --repo "$repo" > "$out/full.diff"
+save full.diff gh pr diff "$number" --repo "$repo"
 
 # Fetch the head and the base without creating or switching branches, so files can be read with `git show <sha>:<path>`.
 git fetch --quiet origin "pull/$number/head" "$base"
@@ -50,11 +61,11 @@ git cat-file -e "$head^{commit}" 2>/dev/null || {
 	echo "Head commit $head is not available after fetching pull/$number/head. Was the PR force-pushed? Run again." >&2
 	exit 1
 }
-git merge-base "$head" "origin/$base" > "$out/merge-base.txt"
+save merge-base.txt git merge-base "$head" "origin/$base"
 
 # Existing review threads, so the review does not repeat what someone already said.
 owner_repo=$(jq -r '.url | capture("github\\.com/(?<o>[^/]+)/(?<r>[^/]+)/pull") | "\(.o)/\(.r)"' "$out/pr.json")
-gh api graphql -F owner="${owner_repo%/*}" -F name="${owner_repo#*/}" -F number="$number" -f query='
+save threads.json gh api graphql -F owner="${owner_repo%/*}" -F name="${owner_repo#*/}" -F number="$number" -f query='
 query($owner: String!, $name: String!, $number: Int!) {
 	repository(owner: $owner, name: $name) {
 		pullRequest(number: $number) {
@@ -78,7 +89,7 @@ query($owner: String!, $name: String!, $number: Int!) {
 			isBot: (.author.__typename == "Bot"),
 			body, url, createdAt
 		}))
-	})' > "$out/threads.json"
+	})'
 
 # The PR conversation: comments that are not on a line of code, and the bodies of submitted reviews.
 {
@@ -86,10 +97,11 @@ query($owner: String!, $name: String!, $number: Int!) {
 		--jq '.[] | {kind: "comment", author: (.user.login // "ghost"), isBot: (.user.type == "Bot"), body, url: .html_url, createdAt: .created_at}'
 	gh api --paginate "repos/$repo/pulls/$number/reviews" \
 		--jq '.[] | select((.body // "") != "") | {kind: "review", state, author: (.user.login // "ghost"), isBot: (.user.type == "Bot"), body, url: .html_url, createdAt: .submitted_at}'
-} | jq -s 'sort_by(.createdAt)' > "$out/conversation.json"
+} | jq -s 'sort_by(.createdAt)' > "$out/conversation.json.tmp"
+mv -f "$out/conversation.json.tmp" "$out/conversation.json"
 
 # What GitHub looked like at this gather, so watch.sh can tell what changed since.
-bash "$(dirname "$0")/snapshot.sh" "$repo" "$number" > "$out/snapshot.json"
+save snapshot.json bash "$(dirname "$0")/snapshot.sh" "$repo" "$number"
 
 jq -r --arg mb "$(cat "$out/merge-base.txt")" --argjson threads "$(jq 'map(select(.isResolved | not)) | length' "$out/threads.json")" '
 	"#\(.number) \(.title)",

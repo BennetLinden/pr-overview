@@ -96,7 +96,7 @@ The latest commit on `main` is the latest version, and `npx skills update` insta
 To stay on one version:
 
 ```sh
-npx skills add BennetLinden/pr-overview@v0.3.0 -g -a claude-code -a codex
+npx skills add BennetLinden/pr-overview@v0.3.1 -g -a claude-code -a codex
 ```
 
 To move to a newer version, run the command again with the newer tag.

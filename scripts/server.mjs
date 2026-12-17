@@ -310,7 +310,10 @@ function listPrs() {
 				const match = /^pr-(\d+)$/.exec(folder)
 				if (!match) continue
 				const dir = join(repoDir, folder)
-				const pr = optionalJson(dir, "pr.json")
+				let pr = null
+				try {
+					pr = optionalJson(dir, "pr.json")
+				} catch {} // Being written: the list shows the folder without its title this time.
 				prs.push({ owner, repo, number: Number(match[1]), dir, url: pageUrl(owner, repo, match[1]), title: pr?.title, state: pr?.state, updated: statSync(dir).mtimeMs })
 			}
 		}
@@ -412,7 +415,15 @@ function safeReview(dir) {
 // need its copy, also when the PR is still open.
 function pruneHeadCopies() {
 	const cutoff = Date.now() - KEEP_HEAD_MS
-	for (const { owner, repo, number, dir } of listPrs()) {
+	let prs
+	try {
+		prs = listPrs()
+	} catch (error) {
+		// A folder can go while the list reads it. The next run tries again.
+		console.error(`${new Date().toISOString()} could not list the PR folders: ${error.message}`)
+		return
+	}
+	for (const { owner, repo, number, dir } of prs) {
 		try {
 			const names = readdirSync(dir)
 			if (!names.some((n) => HEAD_COPY.test(n))) continue
@@ -427,52 +438,70 @@ function pruneHeadCopies() {
 	}
 }
 
+// A file can change while the poll reads it, and a throw here would stop the server. A folder that fails is
+// tried again on the next poll: its signatures stay as they were, so nothing is lost.
 function poll() {
 	for (const [dir, s] of sessions) {
-		const waiter = s.waiters.values().next().value
-		const second = waiter && takeSecondReviewEvent(dir)
-		if (second) {
-			finishWait(dir, waiter, 200, { ...second, pr: s.label, at: new Date().toISOString() })
-			console.log(`${new Date().toISOString()} ${s.label}: second-review (${second.state}) picked up`)
-			paintSession(dir)
-		}
-		if (s.queue.length && !sessionState(dir).connected) {
-			console.log(`${new Date().toISOString()} ${s.label}: no session came back for ${s.queue.map((e) => e.event).join(", ")}`)
-			s.queue = []
+		try {
+			pollSession(dir, s)
+		} catch (error) {
+			console.error(`${new Date().toISOString()} ${s.label}: poll failed, trying again: ${error.message}`)
 		}
 	}
 	for (const [dir, w] of watched) {
+		try {
+			pollPage(dir, w)
+		} catch (error) {
+			console.error(`${new Date().toISOString()} ${dir}: poll failed, trying again: ${error.message}`)
+		}
+	}
+}
+
+function pollSession(dir, s) {
+	const waiter = s.waiters.values().next().value
+	const second = waiter && takeSecondReviewEvent(dir)
+	if (second) {
+		finishWait(dir, waiter, 200, { ...second, pr: s.label, at: new Date().toISOString() })
+		console.log(`${new Date().toISOString()} ${s.label}: second-review (${second.state}) picked up`)
 		paintSession(dir)
-		// The agent that answers changes with agent.json, and when a CLI is installed or removed.
-		const answererSig = JSON.stringify(answererStatus(dir))
-		if (answererSig !== w.answererSig) {
-			w.answererSig = answererSig
-			broadcast(dir, "answerer", JSON.parse(answererSig))
-		}
-		// The second review: its progress, its end, and whether the lead merged it.
-		const second = secondReviewView(dir)
-		const secondSig = JSON.stringify(second)
-		if (secondSig !== w.secondSig) {
-			w.secondSig = secondSig
-			broadcast(dir, "second", second)
-		}
-		const reviewSig = signature(dir, ["review.json"])
-		if (reviewSig !== w.reviewSig) {
-			w.reviewSig = reviewSig
-			const review = safeReview(dir)
-			if (review) broadcast(dir, "review", review)
-		}
-		const dataSig = signature(dir, dataInputs)
-		if (dataSig !== w.dataSig) {
-			w.dataSig = dataSig
-			w.stableSince = Date.now()
-		} else if (w.stableSince && Date.now() - w.stableSince > 1000) {
-			w.stableSince = null
-			const version = dataVersion(dir)
-			if (version !== w.dataVersion) {
-				w.dataVersion = version
-				broadcast(dir, "data", { version })
-			}
+	}
+	if (s.queue.length && !sessionState(dir).connected) {
+		console.log(`${new Date().toISOString()} ${s.label}: no session came back for ${s.queue.map((e) => e.event).join(", ")}`)
+		s.queue = []
+	}
+}
+
+function pollPage(dir, w) {
+	paintSession(dir)
+	// The agent that answers changes with agent.json, and when a CLI is installed or removed.
+	const answererSig = JSON.stringify(answererStatus(dir))
+	if (answererSig !== w.answererSig) {
+		w.answererSig = answererSig
+		broadcast(dir, "answerer", JSON.parse(answererSig))
+	}
+	// The second review: its progress, its end, and whether the lead merged it.
+	const second = secondReviewView(dir)
+	const secondSig = JSON.stringify(second)
+	if (secondSig !== w.secondSig) {
+		w.secondSig = secondSig
+		broadcast(dir, "second", second)
+	}
+	const reviewSig = signature(dir, ["review.json"])
+	if (reviewSig !== w.reviewSig) {
+		w.reviewSig = reviewSig
+		const review = safeReview(dir)
+		if (review) broadcast(dir, "review", review)
+	}
+	const dataSig = signature(dir, dataInputs)
+	if (dataSig !== w.dataSig) {
+		w.dataSig = dataSig
+		w.stableSince = Date.now()
+	} else if (w.stableSince && Date.now() - w.stableSince > 1000) {
+		w.stableSince = null
+		const version = dataVersion(dir)
+		if (version !== w.dataVersion) {
+			w.dataVersion = version
+			broadcast(dir, "data", { version })
 		}
 	}
 }

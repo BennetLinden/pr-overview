@@ -78,22 +78,40 @@
 	const server = window.prOverviewServer ?? null
 	const feed = server ? { review: null, version: undefined, session: null, answerer: null, answers: new Map(), second: null, on: {} } : null
 	if (feed) {
-		const source = new EventSource(`${server.api}/events`)
-		source.addEventListener("review", (e) => ((feed.review = JSON.parse(e.data)), feed.on.review?.(feed.review)))
-		source.addEventListener("data", (e) => ((feed.version = JSON.parse(e.data).version), feed.on.data?.(feed.version)))
-		source.addEventListener("session", (e) => ((feed.session = JSON.parse(e.data)), feed.on.session?.()))
-		source.addEventListener("picked", (e) => feed.on.picked?.(JSON.parse(e.data)))
-		source.addEventListener("answerer", (e) => ((feed.answerer = JSON.parse(e.data)), feed.on.answerer?.()))
-		source.addEventListener("second", (e) => ((feed.second = JSON.parse(e.data)), feed.on.second?.()))
-		source.addEventListener("answer", (e) => {
-			const answer = JSON.parse(e.data)
-			if (answer.state === "done") feed.answers.delete(answer.id)
-			else feed.answers.set(answer.id, answer)
-			feed.on.answer?.(answer)
-		})
-		source.addEventListener("error", () => ((feed.session = null), feed.on.session?.(), feed.on.down?.()))
-		// The server sends the answers in progress again on each connect.
-		source.addEventListener("open", () => (feed.answers.clear(), feed.on.up?.()))
+		// An EventSource retries a dropped connection by itself, but gives up for good after an HTTP error, which a
+		// server or proxy can send while the server restarts. Then a new one connects, or the page stays offline.
+		let retryMs = 2000
+		const connect = () => {
+			const source = new EventSource(`${server.api}/events`)
+			source.addEventListener("review", (e) => ((feed.review = JSON.parse(e.data)), feed.on.review?.(feed.review)))
+			source.addEventListener("data", (e) => ((feed.version = JSON.parse(e.data).version), feed.on.data?.(feed.version)))
+			source.addEventListener("session", (e) => ((feed.session = JSON.parse(e.data)), feed.on.session?.()))
+			source.addEventListener("picked", (e) => feed.on.picked?.(JSON.parse(e.data)))
+			source.addEventListener("answerer", (e) => ((feed.answerer = JSON.parse(e.data)), feed.on.answerer?.()))
+			source.addEventListener("second", (e) => ((feed.second = JSON.parse(e.data)), feed.on.second?.()))
+			source.addEventListener("answer", (e) => {
+				const answer = JSON.parse(e.data)
+				if (answer.state === "done") feed.answers.delete(answer.id)
+				else feed.answers.set(answer.id, answer)
+				feed.on.answer?.(answer)
+			})
+			source.addEventListener("error", () => {
+				feed.session = null
+				feed.on.session?.()
+				feed.on.down?.()
+				if (source.readyState === EventSource.CLOSED) {
+					setTimeout(connect, retryMs)
+					retryMs = Math.min(retryMs * 2, 30000)
+				}
+			})
+			// The server sends the answers in progress again on each connect.
+			source.addEventListener("open", () => {
+				retryMs = 2000
+				feed.answers.clear()
+				feed.on.up?.()
+			})
+		}
+		connect()
 	}
 
 	let data
@@ -349,6 +367,12 @@
 		const unconfirmed = new Map() // "collection/id" -> value (null: deleted)
 		let handlers = null
 		let downTimer = null
+		// A review from the stream, or a save that the server took, shows that the server is reachable again.
+		const markLive = () => {
+			clearTimeout(downTimer)
+			downTimer = null
+			handlers?.live()
+		}
 		const deliver = () => {
 			if (!handlers || !feed.review) return
 			const review = structuredClone(feed.review)
@@ -386,6 +410,7 @@
 			feed.review = await response.json()
 			if (unconfirmed.get(path) === value) unconfirmed.delete(path)
 			deliver()
+			markLive()
 		})
 		const save = (path, value) => {
 			unconfirmed.set(path, value)
@@ -397,10 +422,8 @@
 			subscribe(on) {
 				handlers = on
 				feed.on.review = () => {
-					clearTimeout(downTimer)
-					downTimer = null
 					deliver()
-					on.live()
+					markLive()
 				}
 				feed.on.down = () => (downTimer ??= setTimeout(on.slow, 2000))
 				if (feed.review) feed.on.review()

@@ -4,7 +4,7 @@ description: Review someone else's GitHub PR and build an overview page where th
 argument-hint: "[go over | post] <PR number or URL>"
 disable-model-invocation: true
 metadata:
-  version: "0.3.0"
+  version: "0.3.1"
 ---
 
 # PR overview
